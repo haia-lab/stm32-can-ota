@@ -15,7 +15,7 @@
 | 指标 | 数值 |
 | --- | --- |
 | APP 固件大小 | 30004 B / 32 KB（余量 2764 B） |
-| Bootloader 大小 | 19968 B / 32 KB（余量 12800 B） |
+| Bootloader 大小 | 20220 B / 32 KB（余量 12548 B） |
 | 单次完整升级耗时 | 8 ~ 9 s（250 kbps，7501 包） |
 | CRC32 校验 | 两端结果一致，多轮零失败 |
 | 擦写与跳转 | 零失败 |
@@ -124,7 +124,7 @@ flowchart LR
 │   ├── 01-architecture.md     # 分区设计、启动流程、任务划分、模块职责
 │   ├── 02-ota-protocol.md     # CAN 帧格式、命令字表、完整升级时序、断点续传
 │   ├── 03-reliability.md      # 三级回滚、崩溃检测、看门狗、环形日志、幂等升级
-│   └── 04-pitfalls.md         # 十二个真实踩坑与根因分析
+│   └── 04-pitfalls.md         # 十四个真实踩坑与根因分析
 └── media/                     # 实测日志截图、板子照片
 ```
 
@@ -139,7 +139,7 @@ flowchart LR
 | [01-architecture.md](docs/01-architecture.md) | 分区设计、启动流程、任务划分、模块职责 |
 | [02-ota-protocol.md](docs/02-ota-protocol.md) | CAN 帧格式、命令字表、完整升级时序、断点续传 |
 | [03-reliability.md](docs/03-reliability.md) | 三级回滚、崩溃检测、看门狗、环形日志、幂等升级 |
-| [04-pitfalls.md](docs/04-pitfalls.md) | 十个真实踩坑与根因分析 |
+| [04-pitfalls.md](docs/04-pitfalls.md) | 十四个真实踩坑与根因分析 |
 
 ---
 

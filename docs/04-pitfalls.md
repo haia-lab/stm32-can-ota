@@ -1,6 +1,6 @@
 # 踩坑记录
 
-按「现象 → 排查 → 根因 → 修复」记录本项目里 12 个真实问题。每一条都真机复现过，不是推测。
+按「现象 → 排查 → 根因 → 修复」记录本项目里 14 个真实问题。前 12 条是真机复现，后 2 条（§13、§14）是验收时走查代码发现的防御性缺陷，已修复并重新编译验证。
 
 ---
 
@@ -417,3 +417,89 @@ for (i = 0; i < LOG_SELFTEST_COUNT; i++)
 **教训**
 
 **任何长耗时操作都要评估与看门狗窗口的关系。** 如果单次操作接近超时时间，要么拆分、要么在中间喂狗。这个项目里正常路径最长的单次操作是扇区擦除（约 400 ms），3.2 秒窗口有 8 倍余量——但自测路径不同，不能套用同一个假设。
+
+---
+
+## 13. 备份"成功"了，但备份可能是坏的
+
+**现象**
+
+代码走查时发现：握手阶段备份旧 APP 的代码完全不检查返回值。
+
+```c
+while (backup_erase_addr < W25Q_BACKUP_ADDR + APP_MAX_SIZE)
+{
+    W25Q_EraseSector(backup_erase_addr);          /* 返回值没接 */
+    backup_erase_addr += W25Q_SECTOR_SIZE;
+}
+while (offset < APP_MAX_SIZE)
+{
+    W25Q_Write(W25Q_BACKUP_ADDR + offset, buf, op_len);  /* 返回值没接 */
+    offset += op_len;
+}
+AT24C02_Write(EEPROM_BACKUP_VALID_ADDR, &backup_valid, 1);  /* 无条件置 1 */
+```
+
+**根因**
+
+`W25Q_EraseSector` / `W25Q_Write` 失败时返回非 `W25Q_OK`，但返回值被丢弃；随后 `backup_valid` 被无条件置 1。一旦备份区写坏，回滚会拿一份**残缺备份**去覆盖 APP 区——比不回滚更危险，因为"回滚"本来是为了救命。
+
+**修复**
+
+1. 擦除、写入的返回值逐个检查，任一失败立即放弃备份。
+2. 每写完一块，从备份区**回读并逐字节比对**——写返回 OK 不代表数据正确。
+3. 只有全部成功才置 `backup_valid = 1`；失败时累加 `g_fail_cnt`。
+4. 失败时如果原来已有有效备份（`backup_valid` 原本是 1），不覆盖该标志，保留上一版备份——本次升级仍可继续。
+
+```c
+if (backup_ok)
+{
+    backup_valid = 1;
+    AT24C02_Write(EEPROM_BACKUP_VALID_ADDR, &backup_valid, 1);
+}
+else
+{
+    g_fail_cnt++;
+    AT24C02_Write(EEPROM_FAIL_CNT_ADDR, &g_fail_cnt, 1);
+}
+```
+
+**教训**
+
+**"备份成功"要由回读来证明，不能由"函数没报错"来推断。** 凡是"先备份、后破坏性操作"的流程，备份这一步必须自带校验；否则备份本身就是一个未经验证的假设。
+
+---
+
+## 14. 校验失败不设状态，设备卡在无限重擦
+
+**现象**
+
+代码走查发现：`state_write_handle()` 回读校验失败时只把 `verify_ok` 置 0 然后 `break`，函数返回时 `cur_state` 仍然是 `STATE_WRITE`。
+
+**根因**
+
+主循环下一轮又进 `state_write_handle()`，从擦除开始重来。只要这次校验一直失败（Flash 坏块、W25Q 缓存损坏），设备就会无限循环：擦 32KB → 写 32KB → 校验失败 → 再擦……既不回滚，也不报错，看起来像"卡死"。
+
+**修复**
+
+校验失败直接转入回滚；有备份就恢复旧固件，没有备份就清失败计数回 IDLE 等工具端。
+
+```c
+if (verify_ok)
+{
+    /* 校验栈顶、置 FLAG_UPGRADE_DONE、跳转 */
+}
+else
+{
+    g_fail_cnt++;
+    AT24C02_Write(EEPROM_FAIL_CNT_ADDR, &g_fail_cnt, 1);
+    HAL_UART_Transmit(&huart2, (uint8_t*)"[WRITE] verify fail, rollback\r\n", 32, 100);
+    cur_state = STATE_ROLLBACK;
+    return;
+}
+```
+
+**教训**
+
+**状态机的每个分支都必须有出口。** 写完一个 `if`，要问一句"else 呢"；尤其是"失败"分支，它才是状态机真正要处理的情况。这个 bug 和 §10 的"FLAG_NONE 默认分支"是同一类错误：只覆盖了正常路径。
+

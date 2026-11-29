@@ -399,41 +399,90 @@ static void state_handshake_handle(void)
     // 先校验当前 App 是否合法，不合法就不备份
 uint32_t cur_stack = *((volatile uint32_t *)APP_ADDR);
 uint8_t backup_valid = 0;
+uint8_t backup_ok = 0;
 
 if (cur_stack >= 0x20000000 && cur_stack <= 0x20005000)
 {
-    backup_valid = 1;
 #if OTA_DEBUG_ENABLE
     HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] backup old app start\r\n", 34, 100);
 #endif
 
+    /* 先擦备份区，任一扇区擦除失败就放弃备份 */
     {
-        uint8_t buf[BUF_SIZE];
+        uint8_t  buf[BUF_SIZE];
         uint32_t offset = 0;
         uint32_t backup_erase_addr = W25Q_BACKUP_ADDR;
-        while(backup_erase_addr < W25Q_BACKUP_ADDR + APP_MAX_SIZE)
+
+        backup_ok = 1;
+        while (backup_erase_addr < W25Q_BACKUP_ADDR + APP_MAX_SIZE)
         {
-            W25Q_EraseSector(backup_erase_addr);
+            if (W25Q_EraseSector(backup_erase_addr) != W25Q_OK)
+            {
+                backup_ok = 0;
+                break;
+            }
             backup_erase_addr += W25Q_SECTOR_SIZE;
         }
-        while(offset < APP_MAX_SIZE)
+
+        /* 擦除成功后再逐块拷贝，每块写完回读比对 */
+        if (backup_ok)
         {
-            uint32_t op_len = (APP_MAX_SIZE - offset > BUF_SIZE) ? BUF_SIZE : (APP_MAX_SIZE - offset);
-            FlashIF_Read(offset, buf, op_len);
-            W25Q_Write(W25Q_BACKUP_ADDR + offset, buf, op_len);
-            offset += op_len;
+            while (offset < APP_MAX_SIZE)
+            {
+                uint32_t op_len = (APP_MAX_SIZE - offset > BUF_SIZE) ? BUF_SIZE : (APP_MAX_SIZE - offset);
+
+                FlashIF_Read(offset, buf, op_len);
+                if (W25Q_Write(W25Q_BACKUP_ADDR + offset, buf, op_len) != W25Q_OK)
+                {
+                    backup_ok = 0;
+                    break;
+                }
+
+                /* 回读校验：写返回 OK 不代表数据显示正确 */
+                {
+                    uint8_t chk[BUF_SIZE];
+                    if (W25Q_Read(W25Q_BACKUP_ADDR + offset, chk, op_len) != W25Q_OK ||
+                        memcmp(chk, buf, op_len) != 0)
+                    {
+                        backup_ok = 0;
+                        break;
+                    }
+                }
+                offset += op_len;
+            }
         }
     }
-#if OTA_DEBUG_ENABLE
-    HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] backup old app ok\r\n", 32, 100);
-#endif
 }
 else
 {
     HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] no valid app, skip backup\r\n", 39, 100);
 }
 
-AT24C02_Write(EEPROM_BACKUP_VALID_ADDR, &backup_valid, 1);
+/* 只有备份成功才把 backup_valid 置 1。以前无条件置 1，
+ * 一旦 W25Q 写失败，回滚会拿一份残缺备份去覆盖 APP 区。 */
+if (backup_ok)
+{
+    backup_valid = 1;
+    AT24C02_Write(EEPROM_BACKUP_VALID_ADDR, &backup_valid, 1);
+#if OTA_DEBUG_ENABLE
+    HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] backup old app ok\r\n", 32, 100);
+#endif
+}
+else
+{
+    /* 备份失败：累加失败计数。若原来已有有效备份（backup_valid 保持上次的 1），
+     * 则不覆盖标志，本次升级继续，回滚仍可用上一版备份。 */
+    g_fail_cnt++;
+    AT24C02_Write(EEPROM_FAIL_CNT_ADDR, &g_fail_cnt, 1);
+
+#if OTA_DEBUG_ENABLE
+    {
+        char bk[64];
+        int  bl = sprintf(bk, "[HANDSHAKE] backup fail, fail_cnt=%d\r\n", (int)g_fail_cnt);
+        HAL_UART_Transmit(&huart2, (uint8_t*)bk, (uint16_t)bl, 100);
+    }
+#endif
+}
 
     // 每次握手都视为"全新升级"：清空断点续传进度，避免与工具端从 seq=0 起发冲突
     rec_offset = 0;
@@ -821,6 +870,17 @@ static void state_write_handle(void)
         g_upgrade_flag = FLAG_UPGRADE_DONE;
         AT24C02_Write(EEPROM_FLAG_ADDR, (uint8_t*)&g_upgrade_flag, 2);
         cur_state = STATE_JUMP;
+    }
+    else
+    {
+        /* 以前校验失败只 break、不设状态：cur_state 仍是 STATE_WRITE，
+         * 主循环会整片重擦重写，校验一直失败就无限循环，永远进不了回滚。
+         * 现在直接转回滚：有备份恢复旧固件，没备份则清计数回 IDLE。 */
+        g_fail_cnt++;
+        AT24C02_Write(EEPROM_FAIL_CNT_ADDR, &g_fail_cnt, 1);
+        HAL_UART_Transmit(&huart2, (uint8_t*)"[WRITE] verify fail, rollback\r\n", 32, 100);
+        cur_state = STATE_ROLLBACK;
+        return;
     }
 }
 
