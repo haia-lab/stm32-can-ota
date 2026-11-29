@@ -130,22 +130,6 @@ static void state_init_handle(void)
     int len = sprintf(boot_buf, "[BOOT] Flag: 0x%04X, FailCnt: %d\r\n", g_upgrade_flag, g_fail_cnt);
     HAL_UART_Transmit(&huart2, (uint8_t*)boot_buf, len, 100);
 
-    // ========== CRC32 对齐测试 ==========
-    uint8_t test_data[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
-    uint32_t crc_val;
-
-    crc32_table_init();
-    crc_val = 0xFFFFFFFF;
-    for(int i = 0; i < sizeof(test_data); i++)
-    {
-        crc_val = (crc_val >> 8) ^ crc32_table[(crc_val ^ test_data[i]) & 0xFF];
-    }
-    crc_val = ~crc_val;
-
-    char crc_buf[48];
-    int crc_len = sprintf(crc_buf, "[TEST] CRC32: 0x%08X\r\n", crc_val);
-    HAL_UART_Transmit(&huart2, (uint8_t*)crc_buf, crc_len, 100);
-
     // 4. 优先级1：失败计数达到阈值，直接进入回滚
     if(g_fail_cnt >= MAX_FAIL_CNT)
     {
@@ -398,11 +382,13 @@ static void state_handshake_handle(void)
 
     // 先校验当前 App 是否合法，不合法就不备份
 uint32_t cur_stack = *((volatile uint32_t *)APP_ADDR);
-uint8_t backup_valid = 0;
-uint8_t backup_ok = 0;
+uint8_t app_valid = 0;      /* 1 = APP 区有可运行的固件 */
+uint8_t backup_valid = 0;   /* 写入 EEPROM 的"备份是否有效" */
+uint8_t backup_ok = 0;      /* 1 = 备份已完成并校验通过（仅当 app_valid=1 时有意义） */
 
 if (cur_stack >= 0x20000000 && cur_stack <= 0x20005000)
 {
+    app_valid = 1;
 #if OTA_DEBUG_ENABLE
     HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] backup old app start\r\n", 34, 100);
 #endif
@@ -458,30 +444,33 @@ else
     HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] no valid app, skip backup\r\n", 39, 100);
 }
 
-/* 只有备份成功才把 backup_valid 置 1。以前无条件置 1，
- * 一旦 W25Q 写失败，回滚会拿一份残缺备份去覆盖 APP 区。 */
-if (backup_ok)
+/* 备份结论分三种，日志也分开打，避免"skip backup"和"backup ok"同时出现：
+ *   1. app_valid = 0            → 没有东西可备份，backup_valid 保持上次的值，不动；
+ *   2. app_valid = 1, backup_ok → 备份完成且校验通过，backup_valid = 1；
+ *   3. app_valid = 1, !backup_ok→ 备份失败，累加失败计数；若原已有有效备份
+ *      （backup_valid 原本是 1）则不覆盖，保留上一版备份。 */
+if (app_valid)
 {
-    backup_valid = 1;
-    AT24C02_Write(EEPROM_BACKUP_VALID_ADDR, &backup_valid, 1);
-#if OTA_DEBUG_ENABLE
-    HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] backup old app ok\r\n", 32, 100);
-#endif
-}
-else
-{
-    /* 备份失败：累加失败计数。若原来已有有效备份（backup_valid 保持上次的 1），
-     * 则不覆盖标志，本次升级继续，回滚仍可用上一版备份。 */
-    g_fail_cnt++;
-    AT24C02_Write(EEPROM_FAIL_CNT_ADDR, &g_fail_cnt, 1);
-
-#if OTA_DEBUG_ENABLE
+    if (backup_ok)
     {
-        char bk[64];
-        int  bl = sprintf(bk, "[HANDSHAKE] backup fail, fail_cnt=%d\r\n", (int)g_fail_cnt);
-        HAL_UART_Transmit(&huart2, (uint8_t*)bk, (uint16_t)bl, 100);
-    }
+        backup_valid = 1;
+        AT24C02_Write(EEPROM_BACKUP_VALID_ADDR, &backup_valid, 1);
+#if OTA_DEBUG_ENABLE
+        HAL_UART_Transmit(&huart2, (uint8_t*)"[HANDSHAKE] backup old app ok\r\n", 32, 100);
 #endif
+    }
+    else
+    {
+        g_fail_cnt++;
+        AT24C02_Write(EEPROM_FAIL_CNT_ADDR, &g_fail_cnt, 1);
+#if OTA_DEBUG_ENABLE
+        {
+            char bk[64];
+            int  bl = sprintf(bk, "[HANDSHAKE] backup fail, fail_cnt=%d\r\n", (int)g_fail_cnt);
+            HAL_UART_Transmit(&huart2, (uint8_t*)bk, (uint16_t)bl, 100);
+        }
+#endif
+    }
 }
 
     // 每次握手都视为"全新升级"：清空断点续传进度，避免与工具端从 seq=0 起发冲突

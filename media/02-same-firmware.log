@@ -1,0 +1,51 @@
+============================================================
+场景 2：同版本重复升级（幂等验证）
+日期：2026-11-29 15:26 / 15:27（连续两次）
+验证点：握手携带 CRC32 低 16 位，与 APP 区内容一致时直接跳转，
+        不擦除、不写入、不备份
+============================================================
+
+--- 第一次复位（15:26）---
+
+15:26:46.814  [APP] Receive upgrade cmd, reboot
+15:26:47.024  [INIT] CanDrv_Init run
+15:26:47.024  [INIT] filter config OK
+15:26:47.024  [BOOT] Bootloader Start
+15:26:47.024  [BOOT] Flag: 0xBBBB, FailCnt: 0
+15:26:47.024  [BOOT] Upgrade requested, wait data
+15:26:47.024  [RECV] enter, wait first packet
+
+15:26:49.895  [RECV] rx cmd=0x01 seq=0 dlc=7
+15:26:49.895  [RECV] got handshake, restart negotiation
+15:26:49.910  [HANDSHAKE] same fw, skip upgrade
+
+15:26:49.920  [APP] entered main
+15:26:49.920  [APP] W25Q64 OK
+15:26:49.920  [APP] AT24C02 OK
+15:26:49.920  [APP] Running v1.1
+15:26:49.920  [APP] flag=0x0000 fail=0 new=0
+
+--- 第二次复位（15:27）---
+
+15:27:05.158  [APP] Receive upgrade cmd, reboot
+15:27:05.367  [INIT] CanDrv_Init run
+15:27:05.367  [INIT] filter config OK
+15:27:05.367  [BOOT] Bootloader Start
+15:27:05.367  [BOOT] Flag: 0xBBBB, FailCnt: 0
+15:27:05.367  [BOOT] Upgrade requested, wait data
+
+15:27:08.238  [RECV] rx cmd=0x01 seq=0 dlc=7
+15:27:08.238  [RECV] got handshake, restart negotiation
+15:27:08.253  [HANDSHAKE] same fw, skip upgrade
+
+15:27:08.264  [APP] Running v1.1
+15:27:08.264  [APP] flag=0x0000 fail=0 new=0
+
+------------------------------------------------------------
+时间统计：
+  第一次：15:26:46.814 -> 15:26:49.910   约 3.1 s
+  第二次：15:27:05.158 -> 15:27:08.253   约 3.1 s
+
+说明：从 APP 收到 0xAA 到跳回 APP，全程约 3 秒；
+      没有出现 [WRITE]、没有擦除、没有备份，符合"零擦写"预期。
+============================================================

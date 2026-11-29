@@ -139,7 +139,7 @@ int main(void)
       HAL_UART_Transmit(&huart2, (uint8_t*)"[APP] AT24C02 OK\r\n", 18, 200);
   }
 
-  HAL_UART_Transmit(&huart2, (uint8_t*)"[APP] Running v1.1\r\n", 20, 200);
+  HAL_UART_Transmit(&huart2, (uint8_t*)"[APP] Running v1.3\r\n", 20, 200);
   /* USER CODE END 2 */
 
   /* Call init function for freertos objects (in cmsis_os2.c) */

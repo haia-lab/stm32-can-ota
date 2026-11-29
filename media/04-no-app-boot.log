@@ -1,0 +1,45 @@
+============================================================
+场景 4：APP 区为空时的完整升级（含 §15 回归验证）
+日期：2026-11-29 15:26
+前提：用 ST-Link Utility 的 "Full chip erase" 擦了整片，
+      所以 0x08008000 处是空的，上电得到 "App invalid"
+验证点：
+  1. 无 APP 可备份时只打印 "no valid app, skip backup"，
+     不出现 "backup fail"（§15 第一轮回归）
+  2. 也不出现 "backup old app ok"（§15 第二轮回归）
+  3. 空 APP 状态下仍能正常接收升级
+============================================================
+
+15:26:05.190  [INIT] CanDrv_Init run
+15:26:05.190  [INIT] filter config OK
+15:26:05.190  [BOOT] Bootloader Start
+15:26:05.190  [BOOT] Flag: 0x0000, FailCnt: 0
+15:26:05.190  [BOOT] App invalid, stay idle
+15:26:05.190  [IDLE] wait for handshake...
+
+15:26:06.556  [IDLE RX] len:1 | Hex: AA
+
+15:26:07.633  [IDLE RX] len:7 | Hex: 01 00 00 75 34 33 C6
+15:26:07.645  [HANDSHAKE] no valid app, skip backup
+15:26:07.653  [HANDSHAKE] erase new fw area
+15:26:08.084  [HANDSHAKE] ack sent, ret=0
+15:26:08.084  [RECV] enter, wait first packet
+
+15:26:09.463  [RECV] seq=999  offset=4000/30004
+15:26:10.859  [RECV] seq=1999 offset=8000/30004
+15:26:12.246  [RECV] seq=2999 offset=12000/30004
+15:26:13.638  [RECV] seq=3999 offset=16000/30004
+15:26:15.026  [RECV] seq=4999 offset=20000/30004
+15:26:16.417  [RECV] seq=5999 offset=24000/30004
+15:26:17.805  [RECV] seq=6999 offset=28000/30004
+
+15:26:18.578  [RECV] rx cmd=0x06 seq=30331 dlc=5
+15:26:18.857  [CRC] Expect: 0x767B33C6 | Calc: 0x767B33C6 | recv_len: 30004 | total_len: 30004
+15:26:18.857  [CRC] Check PASS
+
+------------------------------------------------------------
+验证结论：
+  "no valid app, skip backup" 之后直接是 "erase new fw area"，
+  中间既没有 "backup fail"、也没有 "backup old app ok"。
+  §15 记录的两轮回归均已修复，空 APP 路径行为正确。
+============================================================

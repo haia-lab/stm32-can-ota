@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
+r"""
 把 APP 编译出来的 bin 固件转换成工具端用的 C 头文件 app_bin.h。
 
 用法：

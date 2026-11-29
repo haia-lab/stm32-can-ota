@@ -1,0 +1,54 @@
+============================================================
+场景 3：新固件未被确认即断电 -> 自动回滚（崩溃检测）
+日期：2026-11-29 15:44
+验证点：三级回滚第 3 级「崩溃检测标记」
+        Bootloader 跳新固件前写 0x5A，APP 观察期满才清；
+        断电导致标记残留，下次上电判定"上次那个 APP 从未活过来"，
+        从 W25Q 备份区恢复旧固件
+============================================================
+
+15:44:10.912  [INIT] CanDrv_Init run
+15:44:10.912  [INIT] filter config OK
+15:44:10.912  [BOOT] Bootloader Start
+15:44:10.912  [BOOT] Flag: 0x5555, FailCnt: 0
+15:44:10.912  [BOOT] App crashed last boot, rollback
+15:44:10.912  [ROLLBACK] Start restore old app
+
+15:44:13.122  [ROLLBACK] Restore verify ok
+
+15:44:13.131  [APP] entered main
+15:44:13.131  [APP] W25Q64 OK
+15:44:13.131  [APP] AT24C02 OK
+15:44:13.131  [APP] Running v1.2
+
+15:44:13.150  [SENSOR] addr=0x44
+15:44:13.162  [APP] flag=0x0000 fail=0 new=0
+
+--- 回滚后工具端再次请求升级，验证状态已清理干净 ---
+
+15:44:13.131  [APP] Receive upgrade cmd, reboot
+15:44:13.344  [INIT] CanDrv_Init run
+15:44:13.344  [INIT] filter config OK
+15:44:13.344  [BOOT] Bootloader Start
+15:44:13.344  [BOOT] Flag: 0x0000, FailCnt: 0
+15:44:13.344  [BOOT] App valid, jump
+
+15:44:13.364  [APP] entered main
+15:44:13.364  [APP] Running v1.2
+15:44:13.378  [SENSOR] addr=0x44
+15:44:13.387  [APP] flag=0x0000 fail=0 new=0
+
+15:44:17.391  [SYS] heap=1664, canStackMin=210
+15:44:17.391  FreeRTOS running...
+
+------------------------------------------------------------
+时间统计：
+  回滚恢复        15:44:10.912 -> 15:44:13.122   约 2.21 s
+
+验证结论：
+1. 崩溃检测标记生效：Flag=0x5555 且标记残留 -> 判定崩溃 -> 回滚
+2. 回滚后标志清理干净：再次上电 Flag=0x0000、fail_cnt=0，
+   Bootloader 直接 "App valid, jump"，没有陷入无限回滚循环
+3. 回滚恢复的是"升级开始前那一刻的 APP 区内容"（本次是 v1.2，
+   因为是从 v1.2 升级到 v1.3 时中断的），符合备份语义
+============================================================
