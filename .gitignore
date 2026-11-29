@@ -1,0 +1,42 @@
+# Keil MDK 构建产物
+*.o
+*.d
+*.crf
+*.axf
+*.htm
+*.lnp
+*.dep
+*.iex
+*.map
+*.lst
+*.sct
+*.build_log.htm
+*.uvguix.*
+JLinkLog.txt
+
+# 编译日志
+build*.log
+
+# 生成物（可按需保留）
+# APP/MDK-ARM/APP/APP.bin
+# APP/MDK-ARM/APP/APP.hex
+# Project_1/MDK-ARM/Project_1/Project_1.hex
+
+# 工具端固件数组：由 firmware/tool/gen_app_bin.py 生成，不入库
+firmware/tool/app_bin.h
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# 临时文件
+*.bak
+*.tmp
+~$*

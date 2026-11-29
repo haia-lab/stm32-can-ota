@@ -1,0 +1,25 @@
+# 统一换行符，避免 Windows/Linux 来回 checkout 时整个文件显示成"全修改"
+* text=auto
+
+# Windows 下的脚本用 CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+# 源码、文档、配置统一 LF
+*.c     text eol=lf
+*.h     text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.json  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+
+# 二进制文件不做换行转换
+*.bin   binary
+*.hex   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.pdf   binary
+*.xlsx  binary
+*.docx  binary
