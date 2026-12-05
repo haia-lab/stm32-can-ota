@@ -1,0 +1,97 @@
+============================================================
+场景 7：APP 改为 -O2 编译后的完整升级（23884 B）
+日期：2026-12-05 18:41
+验证点：
+  1. -O2 未引入功能退化（升级、CRC、擦写、观察期确认、环形日志）
+  2. 任务栈水位与堆余量未退化
+  3. 传输速率与 -O0 版本一致
+  4. 观察到一次 ACK 丢失触发的序号错乱自愈
+============================================================
+
+18:41:37.680  [INIT] CanDrv_Init run
+18:41:37.680  [INIT] filter config OK
+18:41:37.680  [BOOT] Bootloader Start
+18:41:37.680  [BOOT] Flag: 0xBBBB, FailCnt: 0
+18:41:37.680  [BOOT] Upgrade requested, wait data
+18:41:37.680  [RECV] enter, wait first packet
+
+18:41:38.003  [RECV] rx cmd=0xAA seq=0 dlc=1      (Bootloader 不处理，忽略)
+
+18:41:39.066  [RECV] rx cmd=0x01 seq=0 dlc=7
+18:41:39.066  [RECV] got handshake, restart negotiation
+
+18:41:39.079  [HANDSHAKE] backup old app start
+18:41:40.131  [HANDSHAKE] backup old app ok
+18:41:40.139  [HANDSHAKE] erase new fw area
+18:41:40.571  [HANDSHAKE] ack sent, ret=0
+18:41:40.571  [RECV] enter, wait first packet
+
+--- 开头出现序号错乱：ACK 丢失后工具端重发，设备回 0x05 纠正 ---
+
+18:41:44.350  [RECV] seq mismatch got=425 want=426 ret=0
+18:41:44.360  [RECV] seq mismatch got=425 want=427 ret=0
+18:41:44.360  [RECV] seq mismatch got=426 want=427 ret=0
+
+--- 30 ms 内恢复，之后稳定传输 ---
+
+18:41:46.146  [RECV] seq=999  offset=4000/23884
+18:41:47.541  [RECV] seq=1999 offset=8000/23884
+18:41:48.928  [RECV] seq=2999 offset=12000/23884
+18:41:50.319  [RECV] seq=3999 offset=16000/23884
+18:41:51.706  [RECV] seq=4999 offset=20000/23884
+
+18:41:53.118  [RECV] rx cmd=0x06 seq=37849 dlc=5
+18:41:53.340  [CRC] Expect: 0x93D95F71 | Calc: 0x93D95F71 | recv_len: 23884 | total_len: 23884
+18:41:53.340  [CRC] Check PASS
+
+18:41:54.059  [WRITE] erase ret: 0
+18:41:54.059  [WRITE] start program
+18:41:55.254  [WRITE] program done
+18:41:55.254  [WRITE] start verify
+18:41:55.554  [WRITE] verify pass, jump app
+
+18:41:55.564  [APP] entered main
+18:41:55.564  [APP] W25Q64 OK
+18:41:55.564  [APP] AT24C02 OK
+18:41:55.564  [APP] Running v1.3
+18:41:55.581  [SENSOR] addr=0x44
+18:41:55.581  [APP] New firmware first boot, confirming...
+18:41:55.581  [APP] flag=0x5555 fail=0 new=1
+
+18:41:59.592  [SYS] heap=1672, canStackMin=208
+18:42:00.601  [APP] Firmware confirmed, flag cleared
+18:42:55.677  [LOG] card=1237 T=2312 H=5590 (x100)
+
+------------------------------------------------------------
+时间统计：
+  备份旧固件        18:41:39.079 -> 18:41:40.131   1.05 s
+  擦除新固件缓存区  18:41:40.139 -> 18:41:40.571   0.43 s
+  数据接收          18:41:40.571 -> 18:41:53.118  12.55 s（含约 3.8 s 重传恢复）
+  擦除 + 写入 + 校验 18:41:54.059 -> 18:41:55.554   1.50 s
+  观察期确认        18:41:55.581 -> 18:42:00.601   5.02 s
+
+稳定传输速率：46.146(999) -> 51.706(4999)，4000 包 / 5.560 s ≈ 719 包/秒
+若无重传：5971 / 719 ≈ 8.3 s，全流程约 11 s
+
+与 -O0（30004 B）版本对比：
+                       -O0            -O2           判断
+  APP 体积             30004 B        23884 B        -6120 B（-20.4%）
+  堆余量               1664 B         1672 B         +8 B（未退化）
+  canCmdTask 栈水位     210 字         208 字         -2 字（余 48 字，安全）
+  ZI-data              10600 B        10592 B        -8 B（与堆余量 +8 对应）
+  传输速率             约 720 包/秒    719 包/秒      一致
+  备份耗时             1.06 s         1.05 s         一致
+  擦写+校验            1.50 s         1.50 s         一致
+
+结论：
+  -O2 编译没有引入任何功能或性能退化。APP 体积缩小 20.4%，
+  堆与栈的余量变化在 8 B / 2 字以内，属于优化带来的正常波动。
+
+ACK 丢失的分析：
+  开头 3.8 秒只推进了 426 包（正常约 0.6 秒），说明发生了数次 ACK 超时，
+  每次约 1 秒。日志只捕获到 3 次 seq mismatch，是恢复过程的尾部。
+  根因：Bootloader 端 CanDrv_Send() 在发送邮箱忙时会在 100 ms 后超时返回失败，
+  而发 ACK 的调用处未检查返回值，ACK 静默丢失。
+  设计上可接受（0x05 机制能自愈），但可优化：
+  给 ACK 发送加重试，或把 ACK 放进发送队列。
+============================================================

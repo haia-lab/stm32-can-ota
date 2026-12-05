@@ -14,9 +14,10 @@
 
 | 指标 | 数值 |
 | --- | --- |
-| APP 固件大小 | 30004 B / 32 KB（余量 2764 B） |
+| APP 固件大小 | 23884 B / 32 KB（余量 8884 B，-O2 编译） |
 | Bootloader 大小 | 20132 B / 32 KB（余量 12636 B） |
-| 单次完整升级耗时 | 8 ~ 9 s（250 kbps，7501 包） |
+| 数据接收（23884 B / 5971 包） | 约 8.3 s（250 kbps，无重传） |
+| 完整升级流程（握手→跳转 APP） | 约 11 s（无重传）；含重传恢复时实测 16.5 s |
 | CRC32 校验 | 两端结果一致，多轮零失败 |
 | 擦写与跳转 | 零失败 |
 | 备份旧固件耗时 | 约 1.1 s（擦 8 扇区 + 读 32 KB + 写 32 KB + 回读比对） |
@@ -125,7 +126,7 @@ flowchart LR
 │   ├── 01-architecture.md     # 分区设计、启动流程、任务划分、模块职责
 │   ├── 02-ota-protocol.md     # CAN 帧格式、命令字表、完整升级时序、断点续传
 │   ├── 03-reliability.md      # 三级回滚、崩溃检测、看门狗、环形日志、幂等升级
-│   └── 04-pitfalls.md         # 十五个真实踩坑与根因分析
+│   └── 04-pitfalls.md         # 十六个真实踩坑与根因分析
 └── media/                     # 实测日志截图、板子照片
 ```
 
@@ -140,7 +141,7 @@ flowchart LR
 | [01-architecture.md](docs/01-architecture.md) | 分区设计、启动流程、任务划分、模块职责 |
 | [02-ota-protocol.md](docs/02-ota-protocol.md) | CAN 帧格式、命令字表、完整升级时序、断点续传 |
 | [03-reliability.md](docs/03-reliability.md) | 三级回滚、崩溃检测、看门狗、环形日志、幂等升级 |
-| [04-pitfalls.md](docs/04-pitfalls.md) | 十五个真实踩坑与根因分析 |
+| [04-pitfalls.md](docs/04-pitfalls.md) | 十六个真实踩坑与根因分析 |
 
 ---
 
@@ -171,7 +172,8 @@ flowchart LR
 | 单分区 | 升级中断需回滚，无法 A/B 无缝切换 | 增加双 APP 分区 + 分区表 |
 | 升级入口依赖 APP 应答 | APP 若完全挂死，无法通过 CAN 唤醒 Bootloader | 加长按按键或 CAN 静默超时进 Bootloader |
 | 固件数组编译进工具端 | 换固件需重编工具端 | 改为读取 SD 卡或串口传入 |
-| 单包 4 B 有效数据 | 7501 包传输 9 s | 提高波特率至 500 kbps，或改用 ISO-TP 多帧 |
+| 单包 4 B 有效数据 | 5971 包传输约 8.3 s | 提高波特率至 500 kbps，或改用 ISO-TP 多帧 |
+| ACK 发送失败未处理 | 发送邮箱忙时 ACK 静默丢失，靠 0x05 自愈，每次丢 ACK 多花约 1 s | ACK 加重试或入队（见 `04-pitfalls.md` §16） |
 
 ---
 

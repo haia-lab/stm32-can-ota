@@ -16,7 +16,7 @@
 - `bootloader/flash_if.c`：片内 Flash 页擦除 / 半字编程（直接操作 `FLASH->` 寄存器）。
 - `app/app_ota_confirm.c`：新固件 5 秒观察期确认 + 清崩溃标记。
 - `app/app_sensor_log.c`：SHT30 驱动（CRC-8）、10 点滑窗、W25Q 环形日志。
-- `tool/main.c`：`0xAA` 唤醒 → 握手 → 7501 包 → CRC 结束帧。
+- `tool/main.c`：`0xAA` 唤醒 → 握手 → 5971 包（23884 B）→ CRC 结束帧。
 
 ## 怎么还原成可编译的工程
 
