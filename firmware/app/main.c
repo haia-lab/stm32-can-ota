@@ -22,6 +22,8 @@
 #include <string.h>
 #include "at24c02.h"
 #include "w25q64.h"
+
+#include "modbus_app.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -122,6 +124,9 @@ int main(void)
 #endif
   /* USER CODE BEGIN 2 */
   HAL_UART_Transmit(&huart2, (uint8_t*)"[APP] entered main\r\n", 20, 200);
+
+  /* Modbus RTU 从站：USART1 + PB0 方向控制，初始化后由 modbusTask 轮询 */
+  ModbusApp_Init();
 
   CAN_Start();
 

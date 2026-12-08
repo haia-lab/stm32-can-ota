@@ -2,11 +2,12 @@
 
 > **关于这个仓库**：个人独立项目。Bootloader、OTA 协议、可靠性机制（断点续传 / 三级回滚 / 幂等升级）的设计与调试由我完成；外设驱动层在 AI 辅助下起草，已按数据手册逐行核对并在真机验证；文档中的每个数字都来自实测。
 >
-> 代码在 [`firmware/`](firmware/)，实测日志与照片在 [`media/`](media/)。
+> 代码在 [`firmware/`](firmware/)，实测串口日志在 [`media/`](media/)，测试用例与证据对应关系见 [`docs/05-test-matrix.md`](docs/05-test-matrix.md)。
 
 基于 STM32F103C8T6 的**三端协同** CAN 总线远程升级方案，包含 Bootloader、APP 与上位机工具端三个独立工程。
 
 支持断点续传、三级自动回滚、幂等升级与脱机启动，已完成多轮真机验证。
+另在 APP 上实现了 **Modbus RTU 从站**（RS485 / USART1），协议层已完成 PC 单元测试，硬件待验证。
 
 ---
 
@@ -14,7 +15,8 @@
 
 | 指标 | 数值 |
 | --- | --- |
-| APP 固件大小 | 23884 B / 32 KB（余量 8884 B，-O2 编译） |
+| APP 固件大小（纯 OTA） | 23884 B / 32 KB（-O2 编译） |
+| APP 固件大小（含 Modbus） | 25876 B / 32 KB（余量 6892 B） |
 | Bootloader 大小 | 20132 B / 32 KB（余量 12636 B） |
 | 数据接收（23884 B / 5971 包） | 约 8.3 s（250 kbps，无重传） |
 | 完整升级流程（握手→跳转 APP） | 约 11 s（无重传）；含重传恢复时实测 16.5 s |
@@ -36,6 +38,7 @@
 - **幂等升级**：握手携带固件 CRC16，与 APP 区现有内容一致则直接跳转，不做任何擦写
 - **脱机启动**：无升级请求时冷启动直接跳转 APP，不阻塞在 Bootloader
 - **可观测性**：W25Q64 环形日志（掉电续写 + 环形覆盖）、独立看门狗、FreeRTOS 栈水位监控
+- **Modbus RTU 从站**（新增）：RS485 半双工，0x03/0x06/0x10 + 四个异常码，CRC16，逐字节时间戳判定 3.5 字符断帧；把 OTA 状态、固件版本、温湿度、运行时间映射为保持寄存器
 
 ---
 
@@ -118,7 +121,11 @@ flowchart LR
 │   │   ├── app_ota_confirm.c/h# 新固件观察期确认
 │   │   ├── app_sensor_log.c/h # SHT30 + 滑窗滤波 + 环形日志
 │   │   ├── app_dbg.h          # 打印互斥封装
-│   │   └── iwdg.c/h           # 看门狗开关
+│   │   ├── iwdg.c/h           # 看门狗开关
+│   │   ├── modbus_slave.c/h   # Modbus 协议核心（纯 C，可 PC 测试）
+│   │   ├── modbus_port.c/h    # USART1 + PB0 方向控制 + DWT 计时
+│   │   ├── modbus_app.c/h     # 寄存器表 / OTA 映射 / FreeRTOS 任务
+│   │   └── test/test_main.c   # Modbus 协议层 PC 单元测试（52 条断言）
 │   └── tool/                  # 上位机工具端工程
 │       ├── main.c             # 握手、分包发送、重传、CRC
 │       └── gen_app_bin.py     # 由 APP.bin 生成 app_bin.h
@@ -126,8 +133,9 @@ flowchart LR
 │   ├── 01-architecture.md     # 分区设计、启动流程、任务划分、模块职责
 │   ├── 02-ota-protocol.md     # CAN 帧格式、命令字表、完整升级时序、断点续传
 │   ├── 03-reliability.md      # 三级回滚、崩溃检测、看门狗、环形日志、幂等升级
-│   └── 04-pitfalls.md         # 十六个真实踩坑与根因分析
-└── media/                     # 实测日志截图、板子照片
+│   ├── 04-pitfalls.md         # 十六个真实踩坑与根因分析
+│   └── 05-test-matrix.md      # 测试矩阵：构造方法 / 预期 / 实测 / 证据
+└── media/                     # 实测串口日志（待补实物照片）
 ```
 
 > 完整可编译工程还需要 CubeMX 生成的 HAL 驱动与 Keil 工程文件，还原方法见 [`firmware/README.md`](firmware/README.md)。
@@ -142,6 +150,8 @@ flowchart LR
 | [02-ota-protocol.md](docs/02-ota-protocol.md) | CAN 帧格式、命令字表、完整升级时序、断点续传 |
 | [03-reliability.md](docs/03-reliability.md) | 三级回滚、崩溃检测、看门狗、环形日志、幂等升级 |
 | [04-pitfalls.md](docs/04-pitfalls.md) | 十六个真实踩坑与根因分析 |
+| [05-test-matrix.md](docs/05-test-matrix.md) | 测试矩阵：每个用例怎么构造、预期、实测与证据 |
+| [06-modbus.md](docs/06-modbus.md) | Modbus RTU 从站：寄存器表、帧格式、3.5 字符断帧、TC 时序、单测 |
 
 ---
 
@@ -174,6 +184,7 @@ flowchart LR
 | 固件数组编译进工具端 | 换固件需重编工具端 | 改为读取 SD 卡或串口传入 |
 | 单包 4 B 有效数据 | 5971 包传输约 8.3 s | 提高波特率至 500 kbps，或改用 ISO-TP 多帧 |
 | ACK 发送失败未处理 | 发送邮箱忙时 ACK 静默丢失，靠 0x05 自愈，每次丢 ACK 多花约 1 s | ACK 加重试或入队（见 `04-pitfalls.md` §16） |
+| Modbus 未真机验证 | 协议层 PC 单测全过，RS485 收发/DE 时序/1000 次连续读待硬件到位后验证 | 见 `docs/06-modbus.md` 第 7 节 |
 
 ---
 

@@ -32,6 +32,7 @@
 #include "can.h"
 #include "app_ota_confirm.h"
 #include "app_sensor_log.h"
+#include "modbus_app.h"
 
 /* IWDG 开关在 iwdg.h 里（APP_IWDG_ENABLE），这里只负责把头文件带进来 */
 #include "iwdg.h"
@@ -59,6 +60,8 @@ osThreadId canTaskHandle = NULL;         /* CAN 命令任务句柄，用于查�
 SemaphoreHandle_t dbgMutex = NULL;       /* 串口打印互斥锁，防止多任务 printf 交错/丢字符 */
 SemaphoreHandle_t i2c2Mutex = NULL;      /* I2C2 总线锁：SHT30 与 AT24C02 共用 PB10/PB11 */
 QueueHandle_t logQueueHandle = NULL;     /* 传感器采集 -> 存储任务的数据队列 */
+volatile int16_t g_mb_temp_x100 = 0;     /* 供 Modbus 读取的最新温度（×100） */
+volatile int16_t g_mb_humi_x100 = 0;     /* 供 Modbus 读取的最新湿度（×100） */
 /* USER CODE END Variables */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -153,6 +156,11 @@ void MX_FREERTOS_Init(void) {
   // 存储任务：优先级 BelowNormal，栈256字（每 5s 一条写入 W25Q 环形日志）
   osThreadDef(storageTask, vTaskStorage, osPriorityBelowNormal, 0, 256);
   osThreadCreate(osThread(storageTask), NULL);
+
+  // Modbus RTU 从站任务：优先级 Low，栈 256 字
+  // 轮询协议核心：断帧后解析并发送响应；每 1s 刷新一次寄存器快照
+  osThreadDef(modbusTask, ModbusApp_Task, osPriorityLow, 0, 256);
+  osThreadCreate(osThread(modbusTask), NULL);
   /* USER CODE END RTOS_THREADS */
 
 }
@@ -343,6 +351,8 @@ void vTaskSensor(void const * argument)
             rec.tick_sec  = HAL_GetTick() / 1000U;
             rec.temp_x100 = Filter_Get(&fTemp);
             rec.humi_x100 = Filter_Get(&fHumi);
+            g_mb_temp_x100 = rec.temp_x100;   /* 同步给 Modbus（16 位对齐写，原子） */
+            g_mb_humi_x100 = rec.humi_x100;
             (void)xQueueSend(logQueueHandle, &rec, 0);   /* 队列满就丢本次，不阻塞采集 */
         }
 
