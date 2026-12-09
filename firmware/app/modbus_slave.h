@@ -54,6 +54,15 @@ typedef struct
     uint8_t  rw;        /* MB_REG_RO / MB_REG_RW */
 } mb_reg_t;
 
+/* 运行统计：用于定位偶发丢帧（不参与协议逻辑） */
+typedef struct
+{
+    uint32_t rx_bytes;   /* 收到的字节总数 */
+    uint32_t frames;     /* 成功解析并响应的帧数 */
+    uint32_t crc_err;    /* CRC 校验失败的帧数 */
+    uint32_t short_err;  /* 长度不足的帧数 */
+} mb_stats_t;
+
 typedef struct
 {
     /* 配置 */
@@ -67,6 +76,8 @@ typedef struct
     uint8_t   rx_overflow;  /* 超长帧，丢弃 */
     uint8_t   frame_pending;/* 收到数据、等待 3.5 字符断帧 */
     uint32_t  last_byte_us; /* 最后一个字节的到达时刻 */
+
+    mb_stats_t stats;       /* 运行统计 */
 } mb_slave_t;
 
 /* ---------------- API ---------------- */

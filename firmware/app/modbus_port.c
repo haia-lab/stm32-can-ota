@@ -15,6 +15,15 @@
 #define MB_DE_RX()            HAL_GPIO_WritePin(MB_DE_GPIO_PORT, MB_DE_GPIO_PIN, GPIO_PIN_RESET)
 
 static mb_byte_handler_t s_handler = 0;
+
+volatile uint32_t g_mb_ore = 0u;   /* 接收溢出计数（诊断用） */
+
+#if MB_DEBUG_LOOPBACK
+/* 回环自测时的捕获缓冲：非空时中断把字节存进这里，而不是喂给协议栈 */
+static uint8_t  *s_cap_buf = 0;
+static uint16_t  s_cap_len = 0;
+static uint16_t  s_cap_max = 0;
+#endif
 static uint32_t          s_us_per_tick = 72u;   /* SystemCoreClock / 1e6 */
 
 /* ---------------- DWT 微秒计时 ---------------- */
@@ -47,13 +56,15 @@ void ModbusPort_Init(mb_byte_handler_t handler)
     tmp = RCC->APB2ENR;   /* 读一次，保证时钟稳定（防编译优化掉） */
     (void)tmp;
 
-    /* 2. PA9 = 复用推挽输出 50MHz；PA10 = 浮空输入 */
-    tmp = GPIOA->CRL;
+    /* 2. PA9 = 复用推挽输出 50MHz；PA10 = 浮空输入
+     *    注意：PA8~PA15 在 GPIOA->CRH，不是 CRL！
+     *    CRL 管 PA0~PA7，误写会改掉 PA2(USART2_TX) 导致调试串口失声。 */
+    tmp = GPIOA->CRH;
     tmp &= ~(0xFu << 4);          /* PA9  [7:4]  */
     tmp |=  (0xBu << 4);          /* 1011: AF 推挽, 50MHz */
     tmp &= ~(0xFu << 8);          /* PA10 [11:8] */
     tmp |=  (0x4u << 8);          /* 0100: 浮空输入 */
-    GPIOA->CRL = tmp;
+    GPIOA->CRH = tmp;
 
     /* 3. PB0 = 推挽输出，默认低（接收态） */
     MB_DE_RX();
@@ -126,6 +137,49 @@ void ModbusPort_Send(const uint8_t *data, uint16_t len)
     USART1->CR1 |= USART_CR1_RXNEIE;
 }
 
+#if MB_DEBUG_LOOPBACK
+uint16_t ModbusPort_DebugLoopback(const uint8_t *data, uint16_t len,
+                                  uint8_t *out, uint16_t out_max)
+{
+    uint16_t i;
+    uint32_t t0;
+
+    if ((data == 0) || (out == 0) || (len == 0u) || (len > out_max))
+    {
+        return 0u;
+    }
+
+    /* 进入捕获模式：中断把收到的字节存进 out */
+    s_cap_buf = out;
+    s_cap_len = 0u;
+    s_cap_max = out_max;
+
+    USART1->CR1 |= USART_CR1_RXNEIE;
+
+    MB_DE_TX();
+    for (i = 0u; i < len; i++)
+    {
+        while ((USART1->SR & USART_SR_TXE) == 0u) { }
+        USART1->DR = data[i];
+    }
+    while ((USART1->SR & USART_SR_TC) == 0u) { }
+    MB_DE_RX();
+
+    /* 等待回环数据收齐：每字节约 1042 us（9600），留 2 ms 余量 */
+    t0 = ModbusPort_NowUs();
+    while (s_cap_len < len)
+    {
+        if ((uint32_t)(ModbusPort_NowUs() - t0) > (uint32_t)(len * 1100u + 2000u))
+        {
+            break;
+        }
+    }
+
+    s_cap_buf = 0;
+    return s_cap_len;
+}
+#endif
+
 /* ---------------- 接收中断 ---------------- */
 void USART1_IRQHandler(void)
 {
@@ -136,8 +190,23 @@ void USART1_IRQHandler(void)
     {
         uint8_t byte = (uint8_t)(USART1->DR & 0xFFu);
 
+        if ((sr & USART_SR_ORE) != 0u)
+        {
+            g_mb_ore++;
+        }
+
         if ((sr & USART_SR_RXNE) != 0u)
         {
+#if MB_DEBUG_LOOPBACK
+            if (s_cap_buf != 0)
+            {
+                if (s_cap_len < s_cap_max)
+                {
+                    s_cap_buf[s_cap_len++] = byte;
+                }
+            }
+            else
+#endif
             if (s_handler != 0)
             {
                 s_handler(byte, ModbusPort_NowUs());

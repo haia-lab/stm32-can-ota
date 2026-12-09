@@ -2,6 +2,8 @@
  * @file    modbus_app.c
  * @brief   Modbus 从站的业务绑定：把 OTA 状态、传感器值映射成保持寄存器
  */
+#include <stdio.h>
+#include <string.h>
 #include "modbus_app.h"
 #include "modbus_slave.h"
 #include "modbus_port.h"
@@ -12,10 +14,13 @@
 
 #include "at24c02.h"
 #include "app_ota_confirm.h"
+#include "usart.h"
 
-/* ---------------- 与固件实际大小保持一致 ---------------- */
-/* APP.bin 实际字节数（-O2 编译）。固件变大后需同步更新，仅用于寄存器上报。 */
-#define MB_APP_SIZE_BYTES       23884u
+/* ---------------- 固件大小上报 ---------------- */
+/* APP.bin 实际字节数（Code + RO + RW，即编译后 .bin 的大小）。
+ * 说明：ARMCC 的链接符号在不同 scatter 配置下名字不稳定，这里用常量，
+ *      每次固件体积变化后必须同步更新（编译日志的 Program Size 三行相加）。 */
+#define MB_APP_SIZE_BYTES       25876u
 #define MB_APP_VERSION          0x0103u   /* v1.3 */
 
 /* ---------------- 外部依赖 ---------------- */
@@ -24,9 +29,10 @@ extern SemaphoreHandle_t i2c2Mutex;
 /* 传感器任务维护的最新滤波值（在 freertos.c 里定义、在 vTaskSensor 里更新） */
 extern volatile int16_t g_mb_temp_x100;
 extern volatile int16_t g_mb_humi_x100;
+extern volatile uint32_t g_mb_ore;   /* USART1 接收溢出计数（modbus_port.c） */
 
 /* ---------------- 寄存器表 ---------------- */
-#define MB_REG_COUNT  (14u + MB_REG_TEST_COUNT)
+#define MB_REG_COUNT  (20u + MB_REG_TEST_COUNT)
 
 static mb_reg_t   s_regs[MB_REG_COUNT];
 static mb_slave_t s_slave;
@@ -49,7 +55,13 @@ enum
     IDX_HUMI,
     IDX_UP_LO,
     IDX_UP_HI,
-    IDX_TEST0 = 14
+    IDX_STAT_RX_LO,
+    IDX_STAT_RX_HI,
+    IDX_STAT_FRM_LO,
+    IDX_STAT_FRM_HI,
+    IDX_STAT_CRC,
+    IDX_STAT_ORE,
+    IDX_TEST0 = 20
 };
 
 /* ---------------- I2C2 互斥 ---------------- */
@@ -96,6 +108,12 @@ static void regs_init(void)
     r[IDX_HUMI].addr     = MB_REG_HUMI_X100;
     r[IDX_UP_LO].addr    = MB_REG_UPTIME_LO;
     r[IDX_UP_HI].addr    = MB_REG_UPTIME_HI;
+    r[IDX_STAT_RX_LO].addr  = MB_REG_STAT_RX_LO;
+    r[IDX_STAT_RX_HI].addr  = MB_REG_STAT_RX_HI;
+    r[IDX_STAT_FRM_LO].addr = MB_REG_STAT_FRM_LO;
+    r[IDX_STAT_FRM_HI].addr = MB_REG_STAT_FRM_HI;
+    r[IDX_STAT_CRC].addr    = MB_REG_STAT_CRC;
+    r[IDX_STAT_ORE].addr    = MB_REG_STAT_ORE;
 
     for (i = 0u; i < MB_REG_TEST_COUNT; i++)
     {
@@ -141,6 +159,14 @@ static void refresh(void)
     sec = HAL_GetTick() / 1000u;
     s_regs[IDX_UP_LO].value = (uint16_t)(sec & 0xFFFFu);
     s_regs[IDX_UP_HI].value = (uint16_t)((sec >> 16) & 0xFFFFu);
+
+    /* 诊断计数（用于定位偶发丢帧） */
+    s_regs[IDX_STAT_RX_LO].value  = (uint16_t)(s_slave.stats.rx_bytes & 0xFFFFu);
+    s_regs[IDX_STAT_RX_HI].value  = (uint16_t)((s_slave.stats.rx_bytes >> 16) & 0xFFFFu);
+    s_regs[IDX_STAT_FRM_LO].value = (uint16_t)(s_slave.stats.frames & 0xFFFFu);
+    s_regs[IDX_STAT_FRM_HI].value = (uint16_t)((s_slave.stats.frames >> 16) & 0xFFFFu);
+    s_regs[IDX_STAT_CRC].value    = (uint16_t)(s_slave.stats.crc_err & 0xFFFFu);
+    s_regs[IDX_STAT_ORE].value    = (uint16_t)(g_mb_ore & 0xFFFFu);
 }
 
 /* ---------------- 串口接收回调（中断上下文） ---------------- */
@@ -156,6 +182,30 @@ void ModbusApp_Init(void)
     mb_init(&s_slave, 1u, s_regs, (uint16_t)MB_REG_COUNT);
     ModbusPort_Init(on_byte);
     refresh();
+
+#if MB_DEBUG_LOOPBACK
+    {
+        /* 需要 PA9 与 PA10 用跳线短接 */
+        static const uint8_t pattern[8] = {0x01, 0x03, 0x02, 0x00, 0x05, 0x79, 0x84, 0xAA};
+        uint8_t  rx[16];
+        uint16_t n;
+        int      ok;
+        char     msg[64];
+
+        n  = ModbusPort_DebugLoopback(pattern, (uint16_t)sizeof(pattern), rx, (uint16_t)sizeof(rx));
+        ok = (n == (uint16_t)sizeof(pattern)) && (memcmp(rx, pattern, sizeof(pattern)) == 0);
+
+        if (ok)
+        {
+            (void)snprintf(msg, sizeof(msg), "[MB] loopback PASS (%u bytes)\r\n", (unsigned)n);
+        }
+        else
+        {
+            (void)snprintf(msg, sizeof(msg), "[MB] loopback FAIL (got %u bytes)\r\n", (unsigned)n);
+        }
+        HAL_UART_Transmit(&huart2, (uint8_t *)msg, (uint16_t)strlen(msg), 200);
+    }
+#endif
 }
 
 /* ---------------- 任务 ---------------- */
@@ -181,6 +231,33 @@ void ModbusApp_Task(void const *argument)
                 refresh();
             }
         }
+
+#if MB_DEBUG_TX_TEST
+        {
+            /* 每秒发一帧固定数据，供逻辑分析仪抓 DE 与 TX 时序 */
+            static uint32_t last_tx = 0u;
+            uint32_t now = HAL_GetTick();
+
+            if ((uint32_t)(now - last_tx) >= 1000u)
+            {
+                static const uint8_t body[5] = {0x01, 0x03, 0x02, 0x00, 0x05};
+                static uint8_t frame[7];
+                static uint8_t built = 0u;
+
+                last_tx = now;
+                if (built == 0u)
+                {
+                    uint16_t crc;
+                    memcpy(frame, body, sizeof(body));
+                    crc = mb_crc16(body, (uint16_t)sizeof(body));
+                    frame[5] = (uint8_t)(crc & 0xFFu);
+                    frame[6] = (uint8_t)(crc >> 8);
+                    built = 1u;
+                }
+                ModbusPort_Send(frame, (uint16_t)sizeof(frame));
+            }
+        }
+#endif
 
         osDelay(1);
     }

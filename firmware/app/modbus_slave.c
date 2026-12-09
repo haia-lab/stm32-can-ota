@@ -68,6 +68,10 @@ void mb_reset(mb_slave_t *s)
     s->rx_overflow = 0u;
     s->frame_pending = 0u;
     s->last_byte_us = 0u;
+    s->stats.rx_bytes = 0u;
+    s->stats.frames = 0u;
+    s->stats.crc_err = 0u;
+    s->stats.short_err = 0u;
 }
 
 uint16_t mb_crc16(const uint8_t *data, uint16_t len)
@@ -129,6 +133,7 @@ void mb_rx_byte(mb_slave_t *s, uint8_t byte, uint32_t now_us)
 
     s->last_byte_us = now_us;
     s->frame_pending = 1u;
+    s->stats.rx_bytes++;
 
     if (s->rx_overflow != 0u)
     {
@@ -281,6 +286,7 @@ static uint16_t mb_process(mb_slave_t *s, uint8_t *out, uint16_t out_size)
     }
     if (s->rx_len < 4u)
     {
+        s->stats.short_err++;
         return 0u; /* 最短帧：地址 + 功能 + CRC16 */
     }
 
@@ -290,6 +296,7 @@ static uint16_t mb_process(mb_slave_t *s, uint8_t *out, uint16_t out_size)
                           ((uint16_t)s->rx_buf[s->rx_len - 1u] << 8));
     if (crc_calc != crc_recv)
     {
+        s->stats.crc_err++;
         return 0u;
     }
 
@@ -367,6 +374,10 @@ uint16_t mb_poll(mb_slave_t *s, uint32_t now_us, uint8_t *out, uint16_t out_size
 
     s->frame_pending = 0u;
     resp = mb_process(s, out, out_size);
+    if (resp != 0u)
+    {
+        s->stats.frames++;
+    }
     s->rx_len = 0u;
     s->rx_overflow = 0u;
     return resp;

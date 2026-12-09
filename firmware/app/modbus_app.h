@@ -26,6 +26,12 @@ extern "C" {
 #define MB_REG_HUMI_X100        0x0011u  /* R  湿度 ×100，int16 */
 #define MB_REG_UPTIME_LO        0x0012u  /* R  运行秒数低 16 位 */
 #define MB_REG_UPTIME_HI        0x0013u  /* R  运行秒数高 16 位 */
+#define MB_REG_STAT_RX_LO       0x0020u  /* R  诊断：收到字节数低 16 位 */
+#define MB_REG_STAT_RX_HI       0x0021u  /* R  诊断：收到字节数高 16 位 */
+#define MB_REG_STAT_FRM_LO      0x0022u  /* R  诊断：成功响应帧数低 16 位 */
+#define MB_REG_STAT_FRM_HI      0x0023u  /* R  诊断：成功响应帧数高 16 位 */
+#define MB_REG_STAT_CRC         0x0024u  /* R  诊断：CRC 错误帧数 */
+#define MB_REG_STAT_ORE         0x0025u  /* R  诊断：USART 接收溢出次数 */
 #define MB_REG_TEST_BASE        0x0100u  /* R/W 测试区 16 个寄存器 */
 #define MB_REG_TEST_COUNT       16u
 
