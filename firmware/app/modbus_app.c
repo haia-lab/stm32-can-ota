@@ -38,6 +38,15 @@ static mb_reg_t   s_regs[MB_REG_COUNT];
 static mb_slave_t s_slave;
 static uint8_t    s_tx_buf[MB_MAX_ADU];
 
+/* OTA 状态缓存：APP 运行期间这些值不会变（变化只发生在升级前/复位后），
+ * 所以只在启动时读一次 EEPROM 并缓存，避免在 Modbus 任务里周期性访问 I2C。
+ * 之前每秒读 4 次，HAL I2C 偶尔超时 100ms×4，会把 Modbus 任务卡住 600ms 以上，
+ * 导致主站超时 —— 逻辑分析仪实测到 645ms 的响应空洞。 */
+static uint16_t s_cached_flag = 0u;
+static uint8_t  s_cached_fail = 0u;
+static uint32_t s_cached_off  = 0u;
+static uint16_t s_cached_seq  = 0u;
+
 /* 寄存器下标（与 s_regs 的初始化顺序一一对应） */
 enum
 {
@@ -131,27 +140,16 @@ static void regs_init(void)
 /* ---------------- 从 EEPROM / RAM 刷新寄存器 ---------------- */
 static void refresh(void)
 {
-    uint16_t flag = FLAG_NONE;
-    uint8_t  fail = 0u;
-    uint32_t off  = 0u;
-    uint16_t seq  = 0u;
     uint32_t sec;
-
-    i2c_lock();
-    (void)AT24C02_Read(EEPROM_FLAG_ADDR, (uint8_t *)&flag, 2u);
-    (void)AT24C02_Read(EEPROM_FAIL_CNT_ADDR, &fail, 1u);
-    (void)AT24C02_Read(EEPROM_RECV_OFFSET_ADDR, (uint8_t *)&off, 4u);
-    (void)AT24C02_Read(EEPROM_RECV_SEQ_ADDR, (uint8_t *)&seq, 2u);
-    i2c_unlock();
 
     /* 状态位：bit0 运行中、bit1 升级中、bit2 有有效 APP（能跑到这里就说明 APP 有效） */
     s_regs[IDX_STATUS].value = (uint16_t)(0x0001u | 0x0004u |
-                                          ((flag == FLAG_RECEIVING) ? 0x0002u : 0x0000u));
-    s_regs[IDX_OTA_FLAG].value = flag;
-    s_regs[IDX_FAIL_CNT].value = fail;
-    s_regs[IDX_OFF_HI].value = (uint16_t)((off >> 16) & 0xFFFFu);
-    s_regs[IDX_OFF_LO].value = (uint16_t)(off & 0xFFFFu);
-    s_regs[IDX_SEQ].value = seq;
+                                          ((s_cached_flag == FLAG_RECEIVING) ? 0x0002u : 0x0000u));
+    s_regs[IDX_OTA_FLAG].value = s_cached_flag;
+    s_regs[IDX_FAIL_CNT].value = s_cached_fail;
+    s_regs[IDX_OFF_HI].value = (uint16_t)((s_cached_off >> 16) & 0xFFFFu);
+    s_regs[IDX_OFF_LO].value = (uint16_t)(s_cached_off & 0xFFFFu);
+    s_regs[IDX_SEQ].value = s_cached_seq;
 
     s_regs[IDX_TEMP].value = (uint16_t)g_mb_temp_x100;
     s_regs[IDX_HUMI].value = (uint16_t)g_mb_humi_x100;
@@ -181,6 +179,15 @@ void ModbusApp_Init(void)
     regs_init();
     mb_init(&s_slave, 1u, s_regs, (uint16_t)MB_REG_COUNT);
     ModbusPort_Init(on_byte);
+
+    /* 只在这里读一次 EEPROM，之后全部走缓存 */
+    i2c_lock();
+    (void)AT24C02_Read(EEPROM_FLAG_ADDR, (uint8_t *)&s_cached_flag, 2u);
+    (void)AT24C02_Read(EEPROM_FAIL_CNT_ADDR, &s_cached_fail, 1u);
+    (void)AT24C02_Read(EEPROM_RECV_OFFSET_ADDR, (uint8_t *)&s_cached_off, 4u);
+    (void)AT24C02_Read(EEPROM_RECV_SEQ_ADDR, (uint8_t *)&s_cached_seq, 2u);
+    i2c_unlock();
+
     refresh();
 
 #if MB_DEBUG_LOOPBACK

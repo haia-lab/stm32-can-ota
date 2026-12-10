@@ -264,8 +264,13 @@ def main():
         t.log(f"    增量: 收到字节 {drx} / 响应帧 {dfrm} / CRC错 {dcrc} / 溢出 {dore}")
 
         expect_bytes = (ok + fail) * 8
-        t.log(f"    期望字节数: {expect_bytes}（{ok + fail} 次请求 × 8 字节）")
-        if dore > 0:
+        # 计数寄存器由 refresh() 每秒刷新一次，最多滞后 1 秒（约 25 帧 = 200 字节）
+        lag_bytes = 200
+        t.log(f"    期望字节数: {expect_bytes}（{ok + fail} 次请求 × 8 字节，"
+              f"计数有 ≤{lag_bytes} B 的刷新滞后）")
+        if fail == 0:
+            t.log("    [判读] 压测零失败，链路正常")
+        elif dore > 0:
             t.log("    [判读] 设备接收溢出 → 中断被长时间屏蔽，需查临界区/高优先级中断")
         elif dcrc > 0:
             t.log("    [判读] 设备收到帧但 CRC 错 → 线上误码（接线/电平/干扰）")
